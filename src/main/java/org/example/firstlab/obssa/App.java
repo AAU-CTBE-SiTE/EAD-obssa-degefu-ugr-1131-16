@@ -19,6 +19,6 @@ public class App
       }
     } catch (Exception e) {
       e.printStackTrace();
-    } // Added missing closing bracket for the catch block
+    }
   }
 }
