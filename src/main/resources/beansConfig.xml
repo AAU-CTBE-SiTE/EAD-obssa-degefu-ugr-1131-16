@@ -8,21 +8,21 @@ https://www.springframework.org/schema/beans/spring-beans.xsd">
         <property name="city" value="Addis"/>
         <property name="country" value="Ethiopia"/>
     </bean>
-    <bean id="math" class="org.example.Subject">
-        <property name="subjectName" value="Maths 101"/>
+    <bean id="oop" class="org.example.Subject">
+        <property name="subjectName" value="OOP 101"/>
     </bean>
-    <bean id="Java" class="org.example.Subject">
-        <property name="subjectName" value="Java EE"/>
+    <bean id="ead" class="org.example.Subject">
+        <property name="subjectName" value="Enterprise Application Development"/>
     </bean>
     <bean id="student" class="org.example.Student">
-        <property name="id" value="5109"/>
-        <property name="name" value="Biruktawit Asebelign"/>
-        <property name="age" value="21"/>
+        <property name="id" value="1131"/>
+        <property name="name" value="Obssa"/>
+        <property name="age" value="22"/>
         <property name="address" ref="address"/>
         <property name="subjects">
             <list>
-                <ref bean="math"/>
-                <ref bean="Java"/>
+                <ref bean="oop"/>
+                <ref bean="ead"/>
             </list>
         </property>
     </bean>
