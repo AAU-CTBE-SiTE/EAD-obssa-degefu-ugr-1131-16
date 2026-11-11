@@ -9,7 +9,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/actors")
 public class ActorController {
-    private List<Actor> actors = new ArrayList<Actor>(List.of(
+    final private List<Actor> actors = new ArrayList<Actor>(List.of(
             new Actor(1, "Tom Hanks", "Forrest Gump"),
             new Actor(2, "Samuel Jackson", "Pulp Fiction"),
             new Actor(3, "Jim Carrey", "The Trueman show"),
@@ -45,12 +45,12 @@ public class ActorController {
     }
 
     @PutMapping("/{id}")
-    public Actor editActor(@PathVariable int id, @RequestBody Actor actor) { // Added @PathVariable
+    public Actor editActor(@PathVariable int id, @RequestBody Actor actor) {
         for (Actor a : actors) {
             if (a.getId() == id) {
                 a.setName(actor.getName());
                 a.setMovieName(actor.getMovieName());
-                return a; // Returned the updated actor 'a'
+                return a;
             }
         }
         return null;
