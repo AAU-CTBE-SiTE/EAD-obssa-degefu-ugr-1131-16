@@ -1,0 +1,11 @@
+package com.ob22a.ai_service.dto;
+
+public enum QuestionIntent {
+    ORDER_COUNT_BY_CUSTOMER,
+    PRODUCTS_BY_CUSTOMER,
+    CUSTOMERS_BY_PRODUCT,
+    QUANTITY_BY_PRODUCT,
+    TOP_CUSTOMER_BY_ORDERS,
+    WHO_ORDERED_WHAT,
+    UNSUPPORTED
+}

@@ -1,248 +1,219 @@
-# Lab 09 — Spring Boot Microservices (`customer-service` & `order-service`)
+# Lab 10 — Microservices, Config, Eureka, API Gateway, and Ollama
 
-The single-application REST API from Labs 05, 07, and 08 is decomposed into **two independent Spring Boot 4.2.0 microservices**: `customer-service` (port **8082**, backed by **MySQL**) and `order-service` (port **8081**, backed by **MongoDB**). Services communicate synchronously over HTTP using Spring’s **`RestClient`**, enforce input contracts with **Java `record` DTOs** and **Bean Validation (`@Valid`)**, and translate both local and remote failures into structured HTTP error responses via **`@RestControllerAdvice`**.
+Lab 10 extends the Lab 09 services (`customer-service` and `order-service`) with Spring Cloud Config, Netflix Eureka, a Spring Cloud Gateway, a new `product-service`, and an `ai-service`. Clients call one public port. Services find each other by name. Shared settings live in `ead-lab10-config/`. The AI service answers questions from rows in `ai_qa_db`, then asks a local Ollama model to phrase those rows in a sentence.
 
-## What this lab is for (quick orientation)
+## What this lab adds
 
-This branch introduces core microservice patterns in Spring Boot: **database-per-service** with **polyglot persistence** (relational SQL + document NoSQL), **DTO isolation** (`record` requests/responses instead of exposing persistence entities), **synchronous HTTP service-to-service calls** via `RestClient`, and **cross-service error handling** (`404`, `400`, `502`, `503`).
-
-## Runtime behaviour
-
-Each directory (`customer-service/` and `order-service/`) is a standalone Spring Boot application with its own `pom.xml`, `mvnw`, and `application.properties`. They run as two separate JVM processes:
-
-1. **`customer-service`** starts on port **8082**, connects to MySQL at `jdbc:mysql://localhost:3306/customer_db`, and lets Hibernate (`ddl-auto=update`) create/update the `customers` table. It exposes CRUD endpoints at `/api/customers`.
-2. **`order-service`** starts on port **8081**, connects to MongoDB at `mongodb://localhost:27017/order_db`, and builds a `RestClient` bean whose base URL (`http://localhost:8082`) is injected from `customer.service.base-url`. It exposes endpoints at `/api/orders`.
-
-When `order-service` receives `POST /api/orders`:
-
-- Bean Validation checks `CreateOrderRequest` (including nested `OrderItemRequest` items).
-- `OrderService` calls `CustomerClient.getCustomerById(customerId)` -> HTTP `GET http://localhost:8082/api/customers/{id}`.
-- If the customer does not exist (`404`) or `customer-service` is unreachable/failing, `CustomerClient` throws a domain exception that `GlobalExceptionHandler` turns into `404`, `503`, or `502`.
-- If the customer exists but `active` is `false`, `OrderService` throws `IllegalArgumentException` (`400 Bad Request`).
-- Otherwise `OrderService` computes `totalAmount` on the server from `quantity * unitPrice`, sets status `PENDING` and `orderDate`, and saves the `Order` document (with embedded `OrderItem` subdocuments) into MongoDB.
-
-When `order-service` receives `GET /api/orders/customer/{customerId}`, it fetches the customer profile over HTTP from `customer-service` **and** queries MongoDB (`findByCustomerId`), returning a combined `CustomerOrdersResponse`.
-
-## Project layout
-
-This branch has two independent Maven project directories at the repository root (there is no root parent `pom.xml`).
-
-### `customer-service/` (Port 8082 · MySQL)
-
-| Path | Role |
-| --- | --- |
-| `customer-service/pom.xml` | Boot 4.2.0, Web MVC, Data JPA, Validation, MySQL driver, Lombok |
-| `customer-service/.../CustomerServiceApplication.java` | `@SpringBootApplication` entry point |
-| `customer-service/.../model/Customer.java` | JPA `@Entity` (`customers`), `@PrePersist` for `createdAt`, `active = true` default |
-| `customer-service/.../repository/CustomerRepository.java` | `JpaRepository<Customer, Long>` with derived `findByEmail` |
-| `customer-service/.../dto/CustomerRequest.java` | Java `record` input DTO with Jakarta Bean Validation annotations |
-| `customer-service/.../dto/CustomerResponse.java` | Java `record` output DTO |
-| `customer-service/.../service/CustomerService.java` | CRUD logic, entity-to-DTO mapping, throws `CustomerNotFoundException` |
-| `customer-service/.../controller/CustomerController.java` | REST endpoints at `/api/customers` (`201`, `200`, `204`) |
-| `customer-service/.../exception/CustomerNotFoundException.java` | Unchecked domain exception for missing customer IDs |
-| `customer-service/.../exception/GlobalExceptionHandler.java` | `@RestControllerAdvice` mapping `404` and validation `400` responses |
-| `customer-service/src/main/resources/application.properties` | `server.port=8082`, MySQL datasource `customer_db`, Hibernate SQL flags |
-
-### `order-service/` (Port 8081 · MongoDB)
-
-| Path | Role |
-| --- | --- |
-| `order-service/pom.xml` | Boot 4.2.0, Web MVC, Data MongoDB, `spring-boot-starter-restclient`, Validation, Lombok |
-| `order-service/.../OrderServiceApplication.java` | `@SpringBootApplication` entry point |
-| `order-service/.../model/Order.java` | MongoDB `@Document(collection = "orders")`, `String id`, embedded `List<OrderItem>` |
-| `order-service/.../model/OrderItem.java` | Embedded item POJO (`productId`, `productName`, `quantity`, `unitPrice`) |
-| `order-service/.../model/OrderStatus.java` | Enum (`PENDING`, `CONFIRMED`, `PROCESSING`, `SHIPPED`, `DELIVERED`, `CANCELLED`) |
-| `order-service/.../repository/OrderRepository.java` | `MongoRepository<Order, String>` with derived `findByCustomerId(Long)` |
-| `order-service/.../config/CustomerClientConfig.java` | `@Configuration` defining `@Bean RestClient customerRestClient` |
-| `order-service/.../client/CustomerClient.java` | HTTP client calling `customer-service` and translating `RestClient` errors |
-| `order-service/.../dto/CreateOrderRequest.java` | `record` with nested `OrderItemRequest` and cascading `@Valid` |
-| `order-service/.../dto/CustomerResponse.java` | Service-local `record` representing the Customer Service JSON contract |
-| `order-service/.../dto/OrderResponse.java` | `record` output DTO for a single order |
-| `order-service/.../dto/CustomerOrdersResponse.java` | Composite `record` (`customer`, `orders`, `totalOrders`) |
-| `order-service/.../service/OrderService.java` | Cross-service validation, total calculation, MongoDB persistence |
-| `order-service/.../controller/OrderController.java` | REST endpoints at `/api/orders` (`201`, `200`, `204`) |
-| `order-service/.../exception/*` | `OrderNotFoundException`, `CustomerNotFoundException`, `CustomerServiceUnavailableException`, `CustomerServiceErrorException`, `GlobalExceptionHandler` |
-| `order-service/src/main/resources/application.properties` | `server.port=8081`, `spring.mongodb.uri`, `customer.service.base-url` |
-
-## Dependencies (new relative to Lab 08)
-
-Both services use **Java 21** and **Spring Boot 4.2.0**.
-
-| Artifact | Service(s) | Role |
+| Concern | Lab 09 | Lab 10 |
 | --- | --- | --- |
-| `spring-boot-starter-validation` | Both | Hibernate Validator + Jakarta Bean Validation (`@Valid`, `@NotBlank`, `@Email`, `@Positive`, `@Size`, `@NotEmpty`) |
-| `spring-boot-starter-data-mongodb` | `order-service` | Spring Data MongoDB, `MongoRepository`, `@Document` mapping, MongoDB driver |
-| `spring-boot-starter-restclient` | `order-service` | Auto-configures `RestClient.Builder` and Jackson converters for synchronous HTTP client calls |
-| `spring-boot-starter-data-jpa` + `mysql-connector-j` | `customer-service` | Relational persistence (same stack as Lab 08) |
-| `spring-boot-starter-webmvc` + `lombok` | Both | REST controllers and boilerplate reduction |
+| Services | Customer, Order | Customer, Order, Product, AI |
+| Where settings live | `application.properties` in each service | YAML in `ead-lab10-config/`, served by Config Server |
+| How Order finds Customer | `http://localhost:8082` | `http://customer-service` through Eureka and a load-balanced `RestClient` |
+| Public entry | Ports 8081 and 8082 | API Gateway on port 8080 |
+| AI | None | `ai-service` plus Ollama |
 
-Notice how `spring-boot-starter-restclient` is its own starter in Spring Boot 4 (separated from `webmvc` and dedicated to client-side HTTP).
+Lab 09 HTTP contracts stay in place: `/api/customers` and `/api/orders` still behave as before.
 
-## HTTP surface
+## Runtime
 
-### `customer-service` (`http://localhost:8082/api/customers`)
+Java 21, Spring Boot 4.2.0, Spring Cloud 2026.0.0, Spring AI 2.1.0 (`spring-ai-starter-model-ollama`). Each directory is its own Maven project, same layout as Lab 09. There is no parent POM.
 
-| Method | Path | Response Status | Behaviour |
-| --- | --- | --- | --- |
-| POST | `/api/customers` | `201 Created` | Validates `CustomerRequest`, persists `Customer` (`active=true`, `createdAt` via `@PrePersist`), returns `CustomerResponse` |
-| GET | `/api/customers` | `200 OK` | Returns `List<CustomerResponse>` |
-| GET | `/api/customers/{id}` | `200 OK` / `404` | Returns `CustomerResponse` or structured 404 error body |
-| PUT | `/api/customers/{id}` | `200 OK` / `404` | Validates `CustomerRequest`, updates fields (`firstName`, `lastName`, `email`, `phone`), returns `CustomerResponse` |
-| DELETE | `/api/customers/{id}` | `204 No Content` / `404` | Deletes customer if found, or returns 404 |
+| Application | Port | Role |
+| --- | --- | --- |
+| `api-gateway` | 8080 | WebFlux gateway. Routes `/api/**` with `lb://` |
+| `order-service` | 8081 | MongoDB `order_db`. Calls customer-service by service name |
+| `customer-service` | 8082 | MySQL `customer_db` |
+| `product-service` | 8083 | MySQL `product_db` |
+| `ai-service` | 8084 | MySQL `ai_qa_db` and Ollama at `http://127.0.0.1:11434` |
+| `eureka-server` | 8761 | Service registry |
+| `config-server` | 8888 | Serves `ead-lab10-config/*.yml` from disk |
 
-Example `POST /api/customers`:
+```text
+jdbc_connection/          (branch lab-10)
+├── customer-service/
+├── order-service/
+├── product-service/
+├── ai-service/
+├── config-server/
+├── eureka-server/
+├── api-gateway/
+├── ead-lab10-config/     # YAML read by Config Server
+├── scripts/init-mysql-databases.sql
+├── .env.example
+└── README.md
+```
+
+## How configuration is loaded
+
+`ead-lab10-config/` is a directory in this repository. It is not a second project and it is not a nested Git repository. Config Server uses the native filesystem backend and reads that directory:
+
+- `application.yml` — Eureka URL and actuator exposure shared by every client
+- `{spring.application.name}.yml` — port, datasource, and gateway routes for that application
+
+Each client has:
+
+```properties
+spring.config.import=configserver:${CONFIG_SERVER_URI:http://localhost:8888}
+```
+
+The import is mandatory. If Config Server is down, the client stops at startup instead of running on a stale copy of the YAML. Local `application.properties` still set `spring.application.name` and the same defaults, so a service file shows the values it expects.
+
+Database passwords are environment variables (`DB_USERNAME`, `DB_PASSWORD`), listed in `.env.example`. They are not written into the YAML.
+
+Check what Config Server is serving:
+
+```text
+GET http://localhost:8888/customer-service/default
+GET http://localhost:8888/order-service/default
+GET http://localhost:8888/api-gateway/default
+```
+
+The `default` label in those URLs is the Spring profile. Config Server reads the files on disk, so a YAML edit is visible on the next request to port 8888. Clients still load that config at startup, so restart a service after changing its YAML.
+
+## Eureka
+
+Eureka Server listens on `http://localhost:8761` and does not register with itself.
+
+Every business service and the gateway use `spring-cloud-starter-netflix-eureka-client` and `@EnableDiscoveryClient`. The registry name is `spring.application.name`. The dashboard lists `CUSTOMER-SERVICE`, `ORDER-SERVICE`, `PRODUCT-SERVICE`, `AI-SERVICE`, and `API-GATEWAY`.
+
+`order-service` no longer calls `localhost:8082`. `ead-lab10-config/order-service.yml` sets:
+
+```properties
+customer.service.base-url=http://customer-service
+```
+
+`CustomerClientConfig` builds the `RestClient` from a `@LoadBalanced` `RestClient.Builder`. LoadBalancer asks Eureka for a live `customer-service` instance and replaces the host. The host name does not resolve on its own if the builder is not load-balanced.
+
+## API Gateway
+
+`api-gateway` depends on `spring-cloud-starter-gateway-server-webflux` and does not use Spring MVC. Routes are in `ead-lab10-config/api-gateway.yml`:
+
+| External path | Target |
+| --- | --- |
+| `/api/customers/**` | `lb://customer-service` |
+| `/api/orders/**` | `lb://order-service` |
+| `/api/products/**` | `lb://product-service` |
+| `/api/ai/**` | `lb://ai-service` |
+
+The path is forwarded unchanged. `GET http://localhost:8080/api/customers` is the same call `customer-service` exposes on port 8082.
+
+## Product service
+
+`product-service` is a catalog CRUD API on MySQL `product_db`.
+
+| Method | Path | Status |
+| --- | --- | --- |
+| POST | `/api/products` | 201 |
+| GET | `/api/products` | 200. Optional `?name=` search |
+| GET | `/api/products/{id}` | 200 or 404 |
+| PUT | `/api/products/{id}` | 200 or 404 |
+| DELETE | `/api/products/{id}` | 204 or 404 |
+
+Example body:
 
 ```json
 {
-  "firstName": "Abebe",
-  "lastName": "Kebede",
-  "email": "abebe@example.com",
-  "phone": "+251911000000"
+  "name": "Samsung 29",
+  "description": "29-inch Samsung display",
+  "price": 399.99,
+  "stockQuantity": 50,
+  "category": "Electronics"
 }
 ```
 
-### `order-service` (`http://localhost:8081/api/orders`)
+Customer and order endpoints are unchanged from Lab 09. Through the gateway they are `http://localhost:8080/api/customers` and `http://localhost:8080/api/orders`. Direct ports 8082 and 8081 still work for debugging.
 
-| Method | Path | Response Status | Behaviour |
-| --- | --- | --- | --- |
-| POST | `/api/orders` | `201 Created` | Validates request, verifies customer exists & is active via `customer-service`, calculates total, saves `Order` in MongoDB |
-| GET | `/api/orders` | `200 OK` | Returns `List<OrderResponse>` |
-| GET | `/api/orders/{orderId}` | `200 OK` / `404` | Returns `OrderResponse` by MongoDB `String` id |
-| GET | `/api/orders/customer/{customerId}` | `200 OK` / `404` / `503` | Calls `customer-service` for customer details + queries MongoDB for orders, returns `CustomerOrdersResponse` |
-| DELETE | `/api/orders/{orderId}` | `204 No Content` / `404` | Checks `existsById`, deletes order or throws `OrderNotFoundException` |
+## AI service
 
-Example `POST /api/orders`:
+`ai-service` does not ask the model to invent orders. `QuestionInterpreter` matches the question to an intent, a repository query reads `ai_qa_db`, and `AiAnswerService` sends the question plus that JSON to Ollama (`llama3.2:1b` by default). The model only writes the sentence.
+
+`POST /api/ai/ask`
 
 ```json
-{
-  "customerId": 1,
-  "shippingAddress": "Bole, Addis Ababa",
-  "items": [
-    {
-      "productId": "PROD-101",
-      "productName": "Mechanical Keyboard",
-      "quantity": 2,
-      "unitPrice": 75.50
-    }
-  ]
-}
+{ "question": "How many orders does customer 101 have?" }
 ```
 
-## Conceptual background: Microservices, Polyglot Persistence, and `RestClient`
+The response includes the original question, the sentence, the intent name, and the fact map.
 
-### Database-per-service and polyglot persistence
+| Question | Fact the query returns |
+| --- | --- |
+| How many orders does customer 101 have? | `orderCount` 3 |
+| What did customer 102 purchase? | Samsung 29, Dell Laptop |
+| Who ordered Samsung 29? | Customers 101 and 102 |
+| How many units of Samsung 29 were ordered? | 4 |
+| Which products did customer 101 purchase? | Samsung 29, iPhone 16, Samsung 29 |
+| Which customer placed the most orders? | Customer 101 |
+| A customer id that is not in the dataset | 404 |
 
-In a monolith (Lab 08), all tables live in one database and entities can share foreign keys or joins. In microservices, each service **owns its own database** so schemas can evolve independently and services are not coupled at the storage layer.
+Seed data is `ai-service/src/main/resources/data.sql`. It is a separate database from `customer_db`, `order_db`, and `product_db`. Customer 101 has three orders. Customer 102 has two. Samsung 29 appears as 2 + 1 + 1 units.
 
-This lab goes one step further with **polyglot persistence** — picking the storage model that fits each domain:
+Supported product names in the interpreter are `Samsung 29`, `iPhone 16`, and `Dell Laptop`. A question outside those patterns returns 200 with example questions, and Ollama is not called. A recognized question that is missing a customer id or product name returns 400. A customer or product that is not in `ai_qa_db` returns 404. If Ollama is down, a supported question returns 503.
 
-| Dimension | `customer-service` (MySQL + JPA) | `order-service` (MongoDB) |
-| --- | --- | --- |
-| Storage model | Relational table (`customers`) | Document collection (`orders`) |
-| Spring Data interface | `JpaRepository<Customer, Long>` | `MongoRepository<Order, String>` |
-| Mapping annotation | `@Entity`, `@Table`, `@Column` | `@Document(collection = "orders")` |
-| ID generation | `Long` via MySQL `AUTO_INCREMENT` (`GenerationType.IDENTITY`) | `String` auto-generated by MongoDB (ObjectId hex string) |
-| Nested items | Would require a separate table + `@OneToMany` join | `List<OrderItem>` embedded directly inside each `Order` document |
-| Lifecycle timestamp | `@PrePersist` sets `createdAt` automatically before SQL `INSERT` | `order.setOrderDate(LocalDateTime.now())` in `OrderService` |
+## Dependencies added on top of Lab 09
 
-Because `order-service` cannot declare a SQL foreign key against `customer_db.customers`, `Order.customerId` is a **logical reference** (`Long`), validated at runtime over HTTP rather than by database constraints.
+| Artifact | Used by |
+| --- | --- |
+| `spring-cloud-config-server` | config-server |
+| `spring-cloud-starter-config` | gateway and the four business services |
+| `spring-cloud-starter-netflix-eureka-server` | eureka-server |
+| `spring-cloud-starter-netflix-eureka-client` | gateway and the four business services |
+| `spring-cloud-starter-loadbalancer` | api-gateway, order-service |
+| `spring-cloud-starter-gateway-server-webflux` | api-gateway |
+| `spring-ai-starter-model-ollama` | ai-service |
 
-### DTOs (`record`) and Bean Validation (`@Valid`)
+Spring Cloud **2026.0.0** is the release train that matches Spring Boot **4.2.x**.
 
-Labs 05, 07, and 08 accepted and returned `@Entity` classes directly in controllers. That couples the public JSON API to internal database columns and allows clients to supply server-owned fields (such as `id`, `active`, `createdAt`, `totalAmount`, or `status`).
+## Run the stack
 
-Lab 09 separates internal persistence models from external HTTP contracts using **Java `record` DTOs**:
+Prerequisites: JDK 21, MySQL 8, MongoDB, and [Ollama](https://ollama.com).
 
-- **Inbound (`CustomerRequest`, `CreateOrderRequest`)**: Carry Jakarta Validation annotations (`@NotBlank`, `@Email`, `@Size`, `@NotNull`, `@Positive`, `@NotEmpty`). `@Valid` on controller `@RequestBody` parameters tells Spring MVC to run validation before the controller method executes.
-- **Cascading validation**: `List<@Valid OrderItemRequest> items` uses a type-use `@Valid` annotation so each nested `OrderItemRequest` inside the list is validated as well.
-- **Outbound (`CustomerResponse`, `OrderResponse`, `CustomerOrdersResponse`)**: Immutable read-only projections mapped in the service layer via `toResponse(...)`.
+```sql
+SOURCE scripts/init-mysql-databases.sql;
+```
 
-Notice that `order-service` defines its own `CustomerResponse` record matching the JSON fields it consumes from `customer-service`, instead of sharing a common DTO JAR. Each service can be built and deployed on its own.
+That creates `customer_db`, `product_db`, and `ai_qa_db`. MongoDB creates `order_db` on first write.
 
-### Synchronous HTTP calls with Spring `RestClient`
+```powershell
+ollama pull llama3.2:1b
+$env:DB_USERNAME="root"
+$env:DB_PASSWORD="your_mysql_password"
+```
 
-In Spring Boot 4 / Spring Framework 6+, **`RestClient`** is the modern fluent synchronous HTTP client (replacing the older `RestTemplate` API and avoiding the reactive `WebFlux` dependency required by `WebClient`).
-
-How `order-service` wires it:
-
-1. `CustomerClientConfig` (`@Configuration`) injects `${customer.service.base-url}` via `@Value` and defines a `@Bean RestClient` using the auto-configured `RestClient.Builder` (which already includes Boot’s Jackson message converters).
-2. `CustomerClient` (`@Component`) receives that `RestClient` by constructor injection and invokes:
+Start processes in this order, each in its own terminal, from that service directory:
 
 ```text
-restClient.get()
-        .uri("/api/customers/{id}", customerId)
-        .retrieve()
-        .body(CustomerResponse.class);
+config-server
+eureka-server
+customer-service
+order-service
+product-service
+ai-service
+api-gateway
 ```
-
-This is standard IoC (`@Configuration` + `@Bean` from Lab 04, constructor injection from Labs 07–08) applied to an outbound HTTP collaborator.
-
-### Cross-service error translation & `@RestControllerAdvice`
-
-In Labs 07 and 08, errors either returned `null` with `200 OK` or threw uncaught exceptions resulting in `500 Internal Server Error`. Lab 09 introduces **`@RestControllerAdvice`** (`GlobalExceptionHandler`) in both services:
-
-- Intercepts specific exceptions across all controllers and builds a uniform JSON error body (`timestamp`, `status`, `error`, `message`, plus `details` for `MethodArgumentNotValidException` field errors).
-- Uses `@ResponseStatus(HttpStatus.CREATED)` (`201`) on `POST` and `@ResponseStatus(HttpStatus.NO_CONTENT)` (`204`) on `DELETE` for proper REST semantics.
-
-Crucially, `order-service`’s `CustomerClient` catches `RestClient` exceptions and translates them before they leak out:
-
-| Upstream failure from `customer-service` | Caught `RestClient` exception | Translated exception | HTTP response from `order-service` |
-| --- | --- | --- | --- |
-| Customer ID missing (`404`) | `RestClientResponseException` (404) | `CustomerNotFoundException` | `404 Not Found` |
-| Customer Service internal failure (`5xx`) | `RestClientResponseException` (5xx) | `CustomerServiceUnavailableException` | `503 Service Unavailable` |
-| Other `4xx` rejection | `RestClientResponseException` (other) | `CustomerServiceErrorException` | `502 Bad Gateway` |
-| Process down / connection refused / timeout | `ResourceAccessException` | `CustomerServiceUnavailableException` | `503 Service Unavailable` |
-
-### Architectural trade-offs (important for assessment)
-
-- **Temporal coupling**: `POST /api/orders` and `GET /api/orders/customer/{customerId}` make synchronous HTTP calls to `customer-service`. If `customer-service` is stopped, `order-service` returns `503 Service Unavailable` for those endpoints (while `GET /api/orders` and `GET /api/orders/{orderId}` still work from MongoDB).
-- **Hardcoded base URL**: `customer.service.base-url=http://localhost:8082` works locally, whereas production microservices typically add service discovery (e.g., Eureka) or Kubernetes DNS, timeouts/circuit breakers (Resilience4j), and/or asynchronous messaging (Kafka/RabbitMQ).
-- **No cross-service referential integrity**: Deleting a customer in MySQL does not cascade-delete or notify `order-service`’s MongoDB `orders` collection; a subsequent `GET /api/orders/customer/{customerId}` would return `404` when `CustomerClient` tries to look up the deleted customer.
-- **Minor schema/DTO mismatch to note**: `CustomerRequest` enforces `@Size(max = 14)` on `phone`, while `Customer`’s JPA column allows `length = 20`. Bean Validation rejects `phone` strings longer than 14 characters before JPA ever runs.
-
-## How a cross-service request proceeds (`POST /api/orders`)
-
-1. Client sends `POST http://localhost:8081/api/orders` with `customerId`, `items`, and `shippingAddress`.
-2. `OrderController.createOrder` triggers `@Valid` on `CreateOrderRequest` (and every nested `OrderItemRequest`). Validation failures short-circuit to `GlobalExceptionHandler` (`400 Bad Request`).
-3. `OrderService.createOrder` invokes `customerClient.getCustomerById(customerId)`.
-4. `CustomerClient` sends `GET http://localhost:8082/api/customers/{id}` via `RestClient`.
-5. `CustomerController` -> `CustomerService` -> `CustomerRepository` queries MySQL `customer_db.customers` and returns `CustomerResponse` (or `404` via `customer-service`’s `GlobalExceptionHandler`).
-6. Back in `OrderService`, `customer.active()` is checked; items are mapped to `OrderItem`; `totalAmount` is summed server-side; `status` is set to `PENDING` and `orderDate` to `LocalDateTime.now()`.
-7. `orderRepository.save(order)` inserts the JSON/BSON document into MongoDB `order_db.orders` and returns the generated `String id`.
-8. `OrderController` serializes `OrderResponse` and responds with `201 Created`.
-
-## How the applications are run
-
-Prerequisites:
-
-- **MySQL** running on `localhost:3306` with database `customer_db` created (`CREATE DATABASE IF NOT EXISTS customer_db;`) and credentials matching `customer-service/src/main/resources/application.properties`.
-- **MongoDB** running on `localhost:27017` (`order_db` is created automatically on first insert).
-
-Start both services in **two separate terminals**:
-
-Terminal 1 (`customer-service` on port 8082):
 
 ```text
-cd customer-service
-mvn spring-boot:run
+.\mvnw.cmd spring-boot:run
 ```
 
-Terminal 2 (`order-service` on port 8081):
+`http://localhost:8761` should list the five applications above before you call the gateway. `http://localhost:8888/customer-service/default` should show the customer YAML, including port 8082 and `customer_db`.
 
-```text
-cd order-service
-mvn spring-boot:run
+If something else is already listening on port 8080, start the gateway with another port:
+
+```powershell
+$env:API_GATEWAY_PORT="8070"
+.\mvnw.cmd spring-boot:run
 ```
 
-(Or use `./mvnw spring-boot:run` / `mvnw.cmd spring-boot:run` inside each service directory.)
+## Failure modes worth checking
 
-Create a customer on `8082` first, note the returned `id`, and then create orders for that `customerId` on `8081`.
+| What you see | What it usually means |
+| --- | --- |
+| Client exits during startup and mentions config | Config Server is not on 8888, or `ead-lab10-config` is missing beside the services |
+| Application missing on the Eureka page | That process started before Eureka, or `spring.application.name` does not match the route |
+| Gateway returns 503 | The route matched and no instance is registered |
+| Gateway returns 404 | No route for that path. Check `ead-lab10-config/api-gateway.yml` |
+| Order calls fail with “customer-service” | Load balancer dependency or `@LoadBalanced` builder is missing |
+| MySQL access denied | `DB_PASSWORD` is unset or wrong |
+| AI returns 503 | Ollama is not running, or `llama3.2:1b` is not pulled |
 
-## Notes for assessment
-
-- Two separate Spring Boot applications (`customer-service` on `8082`, `order-service` on `8081`) demonstrate microservice isolation and database-per-service.
-- Polyglot persistence: MySQL + Spring Data JPA (`customer-service`) vs. MongoDB + Spring Data MongoDB (`order-service`).
-- Java `record` DTOs + Jakarta Bean Validation (`@Valid`, nested `List<@Valid ...>`) replace direct entity exposure from Labs 05–08.
-- Synchronous inter-service communication uses Spring’s `RestClient` configured via `@Configuration` + `@Bean`, with upstream `404`/`5xx`/connection errors translated cleanly via `@RestControllerAdvice`.
-- `CustomerOrdersResponse` demonstrates application-level data composition across HTTP + MongoDB.
-- `CustomerRepository.findByEmail` is declared as a derived query method in `customer-service` even though `CustomerService` does not call it directly yet.
+`mvnw test` uses H2 for the JPA services and does not call Config Server, Eureka, or Ollama. `order-service` tests still need a local MongoDB.

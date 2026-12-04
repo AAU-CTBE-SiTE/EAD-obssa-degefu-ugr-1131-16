@@ -1,0 +1,12 @@
+server:
+  port: ${ORDER_SERVICE_PORT:8081}
+
+spring:
+  mongodb:
+    uri: ${ORDER_MONGODB_URI:mongodb://localhost:27017/order_db}
+
+# Logical Eureka service id — resolved by Spring Cloud LoadBalancer.
+# Do not hardcode host:port here.
+customer:
+  service:
+    base-url: ${CUSTOMER_SERVICE_BASE_URL:http://customer-service}

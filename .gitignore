@@ -1,0 +1,14 @@
+# Local secrets
+.env
+*.env.local
+
+# IDE / build leftovers at repo root
+.idea/
+*.iml
+*~
+.LCK*
+target/
+
+# Nested Maven module build outputs
+**/target/
+**/.mvn/wrapper/maven-wrapper.jar

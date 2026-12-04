@@ -1,0 +1,29 @@
+server:
+  port: ${AI_SERVICE_PORT:8084}
+
+spring:
+  datasource:
+    url: ${AI_DB_URL:jdbc:mysql://localhost:3306/ai_qa_db}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    defer-datasource-initialization: true
+    properties:
+      hibernate:
+        format_sql: true
+  sql:
+    init:
+      mode: always
+      continue-on-error: true
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434}
+      chat:
+        options:
+          model: ${OLLAMA_MODEL:llama3.2:1b}
+    retry:
+      max-attempts: 1
