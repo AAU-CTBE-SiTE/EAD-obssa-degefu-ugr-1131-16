@@ -1,0 +1,44 @@
+type Query {
+  me: Customer!
+}
+
+type Mutation {
+  createTransfer(input: CreateTransferInput!): Transfer!
+}
+
+type Customer {
+  id: ID!
+  name: String!
+  accounts: [Account!]!
+}
+
+type Account {
+  id: ID!
+  balance: String!
+  currency: String!
+  transactions(first: Int = 5): [LedgerTransaction!]!
+}
+
+type LedgerTransaction {
+  id: ID!
+  amount: String!
+  bookedAt: String!
+  description: String
+}
+
+type Transfer {
+  id: ID!
+  fromAccountId: ID!
+  toAccountId: ID!
+  amount: String!
+  currency: String!
+  status: String!
+}
+
+input CreateTransferInput {
+  fromAccountId: ID!
+  toAccountId: ID!
+  amount: String!
+  currency: String!
+  idempotencyKey: String!
+}

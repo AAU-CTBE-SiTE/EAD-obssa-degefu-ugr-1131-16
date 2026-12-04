@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+option java_multiple_files = true;
+option java_package = "com.ob22a.bank.grpc.gen";
+option java_outer_classname = "BankTransferProto";
+
+package bank;
+
+service TransferService {
+  // Unary RPC — create a transfer
+  rpc CreateTransfer (CreateTransferRequest) returns (TransferResponse);
+
+  // Server streaming — emit balance snapshots for an account
+  rpc WatchAccount (WatchAccountRequest) returns (stream AccountEvent);
+}
+
+message CreateTransferRequest {
+  string from_account = 1;
+  string to_account = 2;
+  int64 amount_minor = 3; // amount in minor units (cents), e.g. 25000 = 250.00
+  string currency = 4;
+  string idempotency_key = 5;
+  string user_id = 6;
+}
+
+message TransferResponse {
+  string transfer_id = 1;
+  string status = 2;
+  string amount = 3;
+  string currency = 4;
+}
+
+message WatchAccountRequest {
+  string id = 1;
+  string user_id = 2;
+}
+
+message AccountEvent {
+  string account_id = 1;
+  string balance = 2;
+  string currency = 3;
+  int64 sequence = 4;
+}
