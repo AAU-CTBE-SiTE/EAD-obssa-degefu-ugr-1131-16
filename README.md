@@ -1,180 +1,207 @@
 # HTTP & Web Services Practice — Bank Accounts & Transfers
 
-A Spring Boot bank API used to study HTTP, REST, idempotency, optimistic concurrency, GraphQL, and gRPC. The domain is accounts and money transfers (payments), with seeded customers `USER-A` and `USER-B`.
+A Spring Boot banking API designed to explore HTTP, REST, idempotency, optimistic concurrency, GraphQL, and gRPC.
 
----
+The application models customers, bank accounts, ledger transactions, and money transfers. It includes seeded customers `USER-A` and `USER-B` for testing authentication and account ownership.
 
-## 1. Project overview
+## 1. Project Overview
 
-| Area | Content |
-| --- | --- |
-| Domain | Customers, accounts, ledger transactions, transfers |
-| REST | `/v1/accounts`, `/v1/transfers`, Problem Details, cursor pagination, BOLA, OpenAPI |
-| Concurrency | `Idempotency-Key`, ETag / `If-Match`, JPA `@Version` |
-| GraphQL | Home-screen query, `createTransfer` mutation, `@BatchMapping`, max query depth |
-| gRPC | Protobuf service (unary + server stream), status mapping, Java client, deadlines |
-| Docs in this README | HTTP wire concepts, caching policy, API-style ADRs |
+| Area | Features |
+|---|---|
+| REST API | Accounts, transfers, Problem Details, cursor pagination, BOLA, OpenAPI |
+| HTTP | Methods, status codes, headers, caching, conditional requests |
+| Concurrency | Idempotency keys, ETags, `If-Match`, JPA `@Version` |
+| GraphQL | Queries, mutations, batching, query depth limits |
+| gRPC | Protobuf, unary RPC, server streaming, status mapping, deadlines |
+| Architecture | API design decisions (ADRs), service-layer architecture |
 
-**Stack:** Java 21, Spring Boot 3.5.7, Spring Web, Spring Data JPA, H2, springdoc-openapi, Spring GraphQL, gRPC Java, REST Assured.
+**Technology Stack:** Java 21, Spring Boot 3.5.7, Spring Web, Spring Data JPA, H2, springdoc-openapi, Spring GraphQL, gRPC Java, and REST Assured.
 
----
-
-## 2. Repository location
+## 2. Architecture
 
 ```text
-C:\Users\User\Desktop\My files\4Y1S\EAD\Lab\http_web_services_wt
+Client (Postman / Mobile App / Partner)
+                 |
+       +---------+---------+
+       |         |         |
+      REST    GraphQL     gRPC
+     :8080     :8080      :9090
+       |         |         |
+       +---------+---------+
+                 |
+       AccountService
+       TransferService
+                 |
+              H2
+           (bankdb)
 ```
 
-```powershell
-cd "C:\Users\User\Desktop\My files\4Y1S\EAD\Lab\http_web_services_wt"
-git branch --show-current
-```
+- REST and GraphQL use port `8080`.
+- gRPC uses port `9090` and requires the `grpc` Spring profile.
+- `AccountService` and `TransferService` contain the core business logic.
+- H2 is used for persistence.
 
----
+**Request identification:** Clients identify themselves using the `X-User-Id` header (`USER-A` or `USER-B`). Account ownership is enforced to prevent Broken Object Level Authorization (BOLA), ensuring users can only access their own accounts.
 
-## 3. Architecture
+## 3. Lab 1 — HTTP Fundamentals
 
-```text
-Client (Postman / mobile / partner)
-        |
-        +-- HTTP REST  :8080  /v1/...
-        +-- GraphQL    :8080  /graphql
-        +-- gRPC       :9090  (Spring profile "grpc")
-                |
-         AccountService / TransferService
-                |
-              H2 (bankdb)
-```
+HTTP communication involves requests, responses, headers, status codes, and message bodies. HTTPS additionally uses TLS to secure communication.
 
-Requests identify the caller with header **`X-User-Id`** (`USER-A` or `USER-B`). Account operations enforce ownership (BOLA): a caller only accesses their own accounts.
+### Practical commands
 
----
+The following commands use [httpbin](https://httpbin.org/) as a public HTTP testing service.
 
-## 4. Lab 1 — HTTP on the wire
+| Command | What it demonstrates |
+|---|---|
+| `curl -v https://httpbin.org/get` | TLS, ALPN, request line, headers, status, and response body |
+| `curl -v -L https://httpbin.org/redirect/2` | HTTP redirects and the `Location` header |
+| `curl -s https://httpbin.org/headers -H "X-Request-ID: lab1-team7"` | Custom request headers |
+| `curl -o /dev/null -s https://httpbin.org/get -w "%{time_connect} %{time_appconnect} %{time_starttransfer}\n"` | Connection time, TLS time, and time to first byte |
 
-Useful reference commands against a public echo service:
+### Important HTTP Headers
 
-| # | Command | Observation |
-| --- | --- | --- |
-| 1 | `curl -v https://httpbin.org/get` | TLS, ALPN (`h2` / `http/1.1`), request line, status, headers, body |
-| 2 | `curl -v -L https://httpbin.org/redirect/2` | `3xx` responses and `Location`, then followed requests |
-| 3 | `curl -s https://httpbin.org/headers -H "X-Request-ID: lab1-team7"` | Custom request headers |
-| 4 | `curl -o /dev/null -s https://httpbin.org/get -w "%{time_connect} %{time_appconnect} %{time_starttransfer}\n"` | Connect / TLS / time-to-first-byte |
+| Header | Purpose |
+|---|---|
+| `Host` | Identifies the target authority in HTTP/1.1 |
+| `User-Agent` | Identifies the client |
+| `Accept` | Specifies acceptable response media types |
+| `Content-Type` | Specifies the request or response body format |
+| `Authorization` | Carries authentication credentials |
+| `X-Request-ID` | Correlates requests and responses |
+| `Location` | Identifies a created or redirected resource |
+| `Cache-Control` | Controls caching behavior |
+| `ETag` | Identifies a particular resource version |
+| `Idempotency-Key` | Makes transfer retries safe |
 
-### Common headers
+### Browser Developer Tools
 
-| Header | Side | Purpose |
-| --- | --- | --- |
-| `Host` | Request | Target authority (required on HTTP/1.1) |
-| `User-Agent` | Request | Client identity |
-| `Accept` | Request | Preferred response media types |
-| `Content-Type` | Request / Response | Body format (`application/json`, …) |
-| `Authorization` | Request | Credentials (Bearer, Basic, …) |
-| `X-Request-ID` | Request / Response | Correlation id; this API echoes it |
-| `Location` | Response | URI of a created or redirected resource |
-| `Cache-Control` | Response | Freshness and store directives |
-| `ETag` | Response | Validator for conditional requests |
-| `Idempotency-Key` | Request | Safe retry key for `POST /v1/transfers` |
+The Network tab can be used to inspect:
 
-### Browser DevTools
+- HTTP protocol versions (`h2`, `h3`).
+- Request and response headers.
+- Request timing and network waterfalls.
+- Status codes and response bodies.
 
-- Protocol column: `h2` / `h3`
-- Timing waterfall for one request
-- Five request headers and five response headers on a real navigation
+## 4. Lab 2 — HTTP Methods, Status Codes, and Caching
 
----
+### HTTP Method and Status Code Demonstrations
 
-## 5. Lab 2 — Methods, status codes, and caching
-
-### Reference behaviours (httpbin)
-
-| Call | Point |
-| --- | --- |
-| `DELETE /delete` | Method semantics |
-| `POST /get` | **405 Method Not Allowed** and `Allow` |
+| Request | Concept |
+|---|---|
+| `DELETE /delete` | DELETE method semantics |
+| `POST /get` | `405 Method Not Allowed` and the `Allow` header |
 | `/status/429` | Rate limiting |
 | `/status/503` | Service unavailable |
-| `/cache/60` | `Cache-Control: max-age=60` |
-| `/etag/v42` with `If-None-Match` | Conditional request; **200** becomes **304** when unchanged |
+| `/cache/60` | Cache freshness using `max-age=60` |
+| `/etag/v42` with `If-None-Match` | Conditional requests and `304 Not Modified` |
 
-The `Allow` header on a 405 response lists the methods the resource accepts.
+The `Allow` header in a `405` response identifies the HTTP methods supported by the resource.
 
-### Caching policy for this bank API
+### Caching Policy
 
-| Endpoint | Cacheability | Notes |
-| --- | --- | --- |
-| `GET /v1/accounts` | no-store | User-specific; balances change |
-| `GET /v1/accounts/{id}` | private + ETag | Not for shared/public caches |
-| `GET /v1/accounts/{id}/transactions` | private | Contains money-movement detail |
-| `POST /v1/accounts` | no-store | Creates state |
-| `PATCH /v1/accounts/{id}` | no-store | Conditional write with `If-Match` |
-| `POST /v1/transfers` | no-store | Money movement; retries use idempotency keys |
-| `GET /v1/transfers/{id}` | private | Per-user; not public |
-| `/v3/api-docs` | cacheable in principle | Spec document |
-| `POST /graphql` | no-store | Personalized POST |
-| gRPC RPCs | not HTTP-cached | Use deadlines and application retries |
+The banking API uses different caching policies depending on the sensitivity and behavior of each endpoint.
 
-Balances and PII default to `Cache-Control: no-store`. ETags in this project support **optimistic concurrency**, not public CDN caching.
+| Endpoint | Caching Policy | Reason |
+|---|---|---|
+| `GET /v1/accounts` | `no-store` | User-specific account information |
+| `GET /v1/accounts/{id}` | Private + ETag | Supports conditional requests |
+| `GET /v1/accounts/{id}/transactions` | Private | Contains financial information |
+| `POST /v1/accounts` | `no-store` | Creates resources |
+| `PATCH /v1/accounts/{id}` | `no-store` | Modifies account state |
+| `POST /v1/transfers` | `no-store` | Performs financial transactions |
+| `GET /v1/transfers/{id}` | Private | User-specific transfer information |
+| `/v3/api-docs` | Cacheable in principle | API specification |
+| `POST /graphql` | `no-store` | Personalized GraphQL requests |
+| gRPC RPCs | Not HTTP-cached | Uses application-level retry and deadline mechanisms |
 
----
+**Important:** Balances and personally identifiable information (PII) should use `Cache-Control: no-store`. ETags in this application primarily support optimistic concurrency rather than public CDN caching.
 
-## 6. Lab 3 — Accounts and transfers REST API
+## 5. Lab 3 — Accounts and Transfers REST API
 
-### Endpoints
+### API Endpoints
 
-| Method | Path | Behaviour |
-| --- | --- | --- |
-| GET | `/v1/accounts?owner=&limit=&after=` | Cursor pagination; `limit` max 100 |
-| GET | `/v1/accounts/{id}` | Returns body and `ETag` |
-| POST | `/v1/accounts` | `201` and `Location` |
-| GET | `/v1/accounts/{id}/transactions` | Owner-scoped ledger |
-| PATCH | `/v1/accounts/{id}` | Requires `If-Match` |
-| POST | `/v1/transfers` | Requires `Idempotency-Key` |
-| GET | `/v1/transfers/{id}` | Readable by owner of the source account |
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/v1/accounts?owner=&limit=&after=` | Retrieves accounts using cursor pagination |
+| GET | `/v1/accounts/{id}` | Retrieves an account and its ETag |
+| POST | `/v1/accounts` | Creates an account and returns `201` with `Location` |
+| GET | `/v1/accounts/{id}/transactions` | Retrieves an account's transaction history |
+| PATCH | `/v1/accounts/{id}` | Updates an account using `If-Match` |
+| POST | `/v1/transfers` | Creates a transfer using an idempotency key |
+| GET | `/v1/transfers/{id}` | Retrieves a transfer owned by the source account's owner |
 
-### API rules
+### API Design Rules
 
-- Validation failures → **400** Problem Details
-- Business rule failures (insufficient funds, currency mismatch) → **422**
-- Money amounts are decimal **strings** in JSON (`"1000.00"`); persistence uses `BigDecimal`
-- `X-Request-ID` is accepted or generated and returned
-- Owner checks on account access (BOLA)
-- Swagger UI: `http://localhost:8080/swagger-ui.html`
-- OpenAPI document: `http://localhost:8080/v3/api-docs`
+- Validation errors return `400 Bad Request` using Problem Details.
+- Business rule violations, such as insufficient funds or currency mismatches, return `422 Unprocessable Content`.
+- Monetary amounts are represented as decimal strings in JSON (e.g., `"1000.00"`) and persisted using Java `BigDecimal`.
+- `X-Request-ID` is accepted from the client or generated by the application and returned in the response.
+- Account ownership is checked before allowing access to account resources.
+- Account listing supports cursor pagination with a maximum page size of 100.
 
-### Request headers
+### Request Headers
 
 ```http
 X-User-Id: USER-A
 X-Request-ID: optional-correlation-id
 ```
 
----
+### API Documentation
 
-## 7. Lab 4 — Idempotency and optimistic concurrency
+Once the application is running:
 
-### Idempotency on `POST /v1/transfers`
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- OpenAPI specification: `http://localhost:8080/v3/api-docs`
 
-| Case | Result |
-| --- | --- |
-| New key | Transfer is created and stored with the key |
-| Same key, same body | Stored transfer is replayed (`201`, same id) |
-| Same key, different body | **422** idempotency conflict |
-| Same key still in progress | **409** |
-| Parallel requests with the same key | A single debit is applied |
+## 6. Lab 4 — Idempotency and Optimistic Concurrency
 
-### Optimistic concurrency on accounts
+### Idempotency
 
-- `GET /v1/accounts/{id}` returns `ETag: "<version>"` from `@Version`
-- `PATCH` without `If-Match` → **428**
-- Stale `If-Match` → **412**
-- Matching `If-Match` → update succeeds and a new ETag is returned
+Idempotency ensures that repeating the same request does not accidentally perform the same operation multiple times.
 
----
+This is especially important for financial transactions. For example, if a client sends a transfer request but does not receive a response because of a network failure, it may retry the request.
 
-## 8. Lab 5 — GraphQL
+The `Idempotency-Key` header allows the server to recognize that the retry represents the same operation.
 
-Schema file: `src/main/resources/graphql/schema.graphqls`
+For `POST /v1/transfers`:
+
+| Scenario | Expected Result |
+|---|---|
+| New key | Creates and stores a transfer |
+| Same key and same request body | Replays the original response (`201`, same transfer ID) |
+| Same key and different request body | `422` idempotency conflict |
+| Same key while the original request is processing | `409` conflict |
+| Parallel requests using the same key | Only one debit is applied |
+
+### Optimistic Concurrency
+
+Optimistic concurrency prevents multiple clients from unintentionally overwriting each other's changes.
+
+This application uses JPA's `@Version` annotation and HTTP ETags.
+
+**How it works:**
+
+1. A client retrieves an account using `GET /v1/accounts/{id}`.
+2. The server returns an ETag representing the current account version.
+3. The client sends an update using `PATCH` and includes the ETag in `If-Match`.
+4. The server checks whether the version is still current.
+5. If the version matches, the update succeeds and a new ETag is returned.
+
+| Scenario | HTTP Response |
+|---|---|
+| Missing `If-Match` | `428 Precondition Required` |
+| Stale ETag | `412 Precondition Failed` |
+| Matching ETag | Update succeeds |
+
+This prevents lost updates when multiple clients modify the same account concurrently.
+
+## 7. Lab 5 — GraphQL
+
+The GraphQL schema is located at:
+
+`src/main/resources/graphql/schema.graphqls`
+
+### Example Query
 
 ```graphql
 query Home {
@@ -183,50 +210,73 @@ query Home {
     accounts {
       id
       balance
-      transactions { amount bookedAt }
+      transactions {
+        amount
+        bookedAt
+      }
     }
   }
 }
 ```
 
-- `createTransfer` mutation delegates to `TransferService`
-- `@BatchMapping` loads transactions for multiple accounts in one database round trip
-- Maximum query depth: `app.graphql.max-depth` (default `7`)
-- GraphiQL: `http://localhost:8080/graphiql`
-- GraphQL HTTP calls also require `X-User-Id`
+### Implementation Features
 
----
+- `createTransfer` mutation delegates business operations to `TransferService`.
+- `@BatchMapping` loads transactions for multiple accounts in a single database round trip, helping prevent the N+1 query problem.
+- Maximum query depth is configurable through `app.graphql.max-depth` (default: `7`).
+- GraphiQL is available at `http://localhost:8080/graphiql`.
+- GraphQL requests also require the `X-User-Id` header.
 
-## 9. Lab 6 — gRPC
+**Why GraphQL?**
 
-### Proto
+GraphQL allows clients to request exactly the data they need instead of making multiple REST requests or receiving unnecessarily large responses. Query depth limits help control expensive nested queries.
+
+## 8. Lab 6 — gRPC
+
+The application also exposes banking operations through gRPC using Protocol Buffers.
+
+### Protocol Definition
+
+Located at:
 
 `src/main/proto/bank_transfer.proto`
 
-- `CreateTransfer` — unary
-- `WatchAccount` — server streaming account snapshots
+The service provides two RPC operations:
 
-### Start with gRPC enabled
+| RPC | Type | Description |
+|---|---|---|
+| `CreateTransfer` | Unary | Creates a money transfer |
+| `WatchAccount` | Server streaming | Streams account snapshots |
+
+### Running the Application with gRPC
+
+Start the application with the `grpc` Spring profile:
 
 ```powershell
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--spring.profiles.active=grpc"
 ```
 
-REST remains on port **8080**. gRPC listens on **9090** with server reflection enabled.
+REST remains available on port `8080`, while gRPC listens on port `9090` with server reflection enabled.
 
-### Status mapping
+### HTTP and gRPC Status Mapping
 
-| HTTP-style problem | gRPC status |
-| --- | --- |
+The application maps HTTP-style errors to appropriate gRPC status codes.
+
+| HTTP Error | gRPC Status |
+|---|---|
 | 400 | `INVALID_ARGUMENT` |
 | 403 | `PERMISSION_DENIED` |
 | 404 | `NOT_FOUND` |
 | 409 | `ABORTED` |
 | 422 | `FAILED_PRECONDITION` |
 
-### Java client and deadlines
+### Java Client and Deadlines
 
-`GrpcTransferClientDemo` performs a unary transfer, then calls `WatchAccount` with a **300 ms** deadline. The stream emits events with short delays, so the client typically receives **`DEADLINE_EXCEEDED`**.
+`GrpcTransferClientDemo` demonstrates a unary transfer followed by a `WatchAccount` streaming request.
+
+The streaming request uses a **300 ms deadline**. Because the server emits events with short delays, the client typically receives `DEADLINE_EXCEEDED`.
+
+Run the client using:
 
 ```powershell
 .\mvnw.cmd -q exec:java "-Dexec.mainClass=com.ob22a.bank.grpc.GrpcTransferClientDemo"
@@ -234,80 +284,100 @@ REST remains on port **8080**. gRPC listens on **9090** with server reflection e
 
 The application must already be running with the `grpc` profile.
 
----
+**Key concept:** Deadlines prevent clients from waiting indefinitely for an RPC to complete. They are particularly important in distributed systems where network delays and service failures are possible.
 
-## 10. Lab 7 — Compare API styles (ADRs)
+## 9. Lab 7 — Comparing API Styles (Architecture Decision Records)
 
-### Home-screen load shape
+Different API styles offer different advantages depending on the client and communication requirements.
 
-| Style | Round trips for customer + accounts + last transactions | Payload | Fit |
-| --- | --- | --- | --- |
-| REST | One list call plus per-account transaction calls, unless an aggregate endpoint exists | Multiple JSON resources | Clear HTTP semantics; can be chatty |
-| GraphQL | One query | Client-shaped JSON | Controls over/under-fetch; needs depth limits |
-| gRPC | One unary aggregate RPC or a stream | Protobuf | Stable internal or mobile contracts; deadlines |
+### Home-Screen Request Comparison
 
-Latency percentiles (p50 / p95) can be measured with a load tool such as k6 against a running instance.
+Consider a mobile application that needs customer information, accounts, and recent transactions.
 
-### ADR-001 — Mobile app
+| API Style | Requests | Advantages | Limitations |
+|---|---|---|---|
+| REST | One account-list request plus transaction requests per account, unless an aggregate endpoint exists | Clear HTTP semantics and resource-oriented design | Can require multiple round trips |
+| GraphQL | One query | Client controls the requested data | Requires query complexity and authorization controls |
+| gRPC | One aggregate unary RPC or a stream | Compact Protobuf messages and explicit deadlines | Weaker browser support |
 
-- **Context:** Home screen needs customer, accounts, and recent transactions over variable networks.
-- **Options:** REST · GraphQL · gRPC
-- **Decision:** GraphQL for mobile reads; mutations reuse the transfer service.
-- **Consequences:** Single round trip; depth and auth must be enforced; HTTP caching is weaker than for REST GETs.
+Latency percentiles (p50 and p95) can be measured using a load-testing tool such as k6.
 
-### ADR-002 — Partner API
+### ADR-001 — Mobile Application
 
-- **Context:** External integrators need documented resources and status codes.
-- **Decision:** REST + OpenAPI under `/v1/...`, Problem Details, idempotent POSTs.
-- **Consequences:** Wide tooling support; URI versioning; familiar HTTP error model.
+- **Context:** The mobile home screen needs customer details, accounts, and recent transactions over potentially unreliable networks.
+- **Options:** REST, GraphQL, and gRPC.
+- **Decision:** GraphQL for mobile read operations. Mutations reuse the existing transfer service.
+- **Consequences:** Reduces the number of client round trips, but requires query depth limits and proper authorization. HTTP caching is also less straightforward than with REST GET requests.
 
-### ADR-003 — Fraud / internal streaming
+### ADR-002 — External Partner API
 
-- **Context:** Low-latency internal checks and account watch streams.
-- **Decision:** gRPC (unary + server streaming).
-- **Consequences:** Compact payloads and deadlines; weaker browser support; strong fit for service-to-service traffic.
+- **Context:** External integrators need documented resources, predictable status codes, and broad tooling support.
+- **Decision:** REST with OpenAPI, URI versioning under `/v1/...`, Problem Details, and idempotent POST operations.
+- **Consequences:** Provides familiar HTTP semantics and compatibility with common API tools.
 
----
+### ADR-003 — Internal Streaming and Fraud Checks
 
-## 11. Project structure
+- **Context:** Internal services need low-latency communication and account event streaming.
+- **Decision:** gRPC using unary and server-streaming RPCs.
+- **Consequences:** Provides compact messages, explicit deadlines, and strong service-to-service communication. Browser support is less straightforward.
+
+## 10. Project Structure
 
 ```text
 http_web_services_wt/
-  pom.xml
-  README.md
-  src/main/java/com/ob22a/bank/
-    web/          REST controllers, DTOs, Problem Details
-    service/      AccountService, TransferService
-    model/        JPA entities (@Version on Account)
-    graphql/      Controllers, depth config, auth interceptor
-    grpc/         Service implementation, server bootstrap, client demo
-    security/     X-User-Id request context
-  src/main/proto/bank_transfer.proto
-  src/main/resources/graphql/schema.graphqls
-  src/test/java/  REST Assured and GraphQL tests
+├── pom.xml
+├── README.md
+└── src/
+    ├── main/
+    │   ├── java/com/ob22a/bank/
+    │   │   ├── web/          REST controllers, DTOs, Problem Details
+    │   │   ├── service/      AccountService, TransferService
+    │   │   ├── model/        JPA entities and @Version
+    │   │   ├── graphql/      GraphQL controllers and configuration
+    │   │   ├── grpc/         gRPC service, bootstrap, client demo
+    │   │   └── security/     X-User-Id request context
+    │   ├── proto/
+    │   │   └── bank_transfer.proto
+    │   └── resources/
+    │       └── graphql/
+    │           └── schema.graphqls
+    └── test/
+        └── java/             REST Assured and GraphQL tests
 ```
 
----
+## 11. Seed Data
 
-## 12. Seed data
+The application initializes two customers and three accounts.
 
-| User | Accounts |
-| --- | --- |
-| `USER-A` | `ACC-001` (1000.00 ETB), `ACC-002` (250.00 ETB) |
-| `USER-B` | `ACC-003` (500.00 ETB) |
+| User | Account | Initial Balance |
+|---|---|---:|
+| `USER-A` | `ACC-001` | 1000.00 ETB |
+| `USER-A` | `ACC-002` | 250.00 ETB |
+| `USER-B` | `ACC-003` | 500.00 ETB |
 
----
+## 12. Running the Application
 
-## 13. Run
+Run these commands from the project root.
+
+### Start the application (REST and GraphQL)
 
 ```powershell
-cd "C:\Users\User\Desktop\My files\4Y1S\EAD\Lab\http_web_services_wt"
 .\mvnw.cmd spring-boot:run
+```
+
+### Start with gRPC enabled
+
+```powershell
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--spring.profiles.active=grpc"
+```
+
+### Run automated tests
+
+```powershell
 .\mvnw.cmd test
 ```
 
-### Example transfer
+### Example Transfer Request
 
 ```http
 POST /v1/transfers
@@ -323,30 +393,38 @@ Content-Type: application/json
 }
 ```
 
----
+## 13. Automated Tests
 
-## 14. Automated tests
+Run the test suite using:
 
-`mvnw test` covers:
+```powershell
+.\mvnw.cmd test
+```
 
-- BOLA (user A cannot read user B’s account)
-- Validation **400** and business-rule **422**
-- Idempotent replay and conflicting body
-- Parallel idempotent transfer with a single debit
-- ETag missing (**428**) and stale (**412**)
-- OpenAPI document availability
-- GraphQL depth rejection and a shallow successful query
+The tests cover:
 
----
+- **BOLA protection:** User A cannot access User B's account.
+- **Validation:** Invalid requests return `400`.
+- **Business rules:** Business rule violations return `422`.
+- **Idempotency:** Repeated requests replay the original transfer.
+- **Idempotency conflicts:** Reusing a key with a different body is rejected.
+- **Concurrency:** Parallel requests with the same idempotency key result in a single debit.
+- **ETag handling:** Missing ETags return `428`, and stale ETags return `412`.
+- **OpenAPI:** API documentation is accessible.
+- **GraphQL:** Query depth restrictions and successful shallow queries are tested.
 
-## 15. Summary
+## 14. Key Learning Outcomes
 
-1. HTTP layers TCP, TLS/ALPN, headers, and bodies.
-2. Methods and status codes are part of the contract (`Allow`, 304, 429, 503).
-3. Banking responses with balances or PII default to no-store; ETags protect concurrent writers.
-4. REST suits resource APIs and partner OpenAPI contracts.
-5. Idempotency keys make POST retries safe for transfers.
-6. `@Version` with `If-Match` prevents lost updates.
-7. GraphQL reduces mobile round trips; batching addresses N+1; depth limits bound cost.
-8. gRPC suits internal binary contracts with explicit deadlines and status codes.
-9. API style choices are recorded as ADRs tied to each client class.
+This project demonstrates the following concepts:
+
+1. **HTTP fundamentals:** Understanding TCP, TLS, ALPN, headers, request bodies, and response structures.
+2. **HTTP methods and status codes:** Using appropriate methods, status codes, and headers such as `Allow`.
+3. **HTTP caching:** Applying cache-control policies to sensitive banking information.
+4. **REST API design:** Designing resource-oriented APIs with pagination, validation, and OpenAPI documentation.
+5. **BOLA prevention:** Enforcing resource ownership and authorization.
+6. **Idempotency:** Making financial POST requests safe to retry.
+7. **Optimistic concurrency:** Using ETags, `If-Match`, and JPA `@Version` to prevent lost updates.
+8. **GraphQL:** Reducing client round trips, using batching to prevent N+1 queries, and controlling query complexity.
+9. **gRPC:** Implementing Protobuf-based communication, streaming, status mapping, and deadlines.
+10. **API architecture decisions:** Evaluating REST, GraphQL, and gRPC based on actual application requirements.
+
