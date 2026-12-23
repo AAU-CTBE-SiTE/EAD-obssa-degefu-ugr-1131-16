@@ -2,6 +2,8 @@ package com.ob22a.spring_ai.controller;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
+import org.springframework.http.MediaType;
 
 @RestController
 @RequestMapping("/api/chat")
@@ -11,6 +13,17 @@ public class ChatController {
 
     public ChatController(ChatClient chatClient) {
         this.chatClient = chatClient;
+    }
+
+    @GetMapping(
+            value = "/stream",
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE
+    )
+    public Flux<String> stream(@RequestParam String message) {
+        return chatClient.prompt()
+                .user(message)
+                .stream()
+                .content();
     }
 
     @PostMapping
