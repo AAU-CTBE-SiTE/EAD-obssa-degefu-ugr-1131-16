@@ -16,12 +16,18 @@ spring:
       repository:
         jdbc:
           initialize-schema: always
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        dimensions: 768
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
 
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/AI
+    url: jdbc:postgresql://localhost:5432/
     username: postgres
-    password: supersecurepassword
+    password: postgres
 
 server:
   port: 3000
