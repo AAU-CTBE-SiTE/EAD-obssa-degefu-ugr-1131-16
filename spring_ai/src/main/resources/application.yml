@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: spring-ai-lab
+
+  ai:
+    ollama:
+      base-url: http://localhost:11434
+      chat:
+        options:
+          model: llama3.2:3b
+          temperature: 0.3
+      embedding:
+        options:
+          model: nomic-embed-text
+
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/
+    username: root
+    password: nicoNunezOb22@Werner
+
+server:
+  port: 3000
