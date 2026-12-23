@@ -1,6 +1,7 @@
 package com.ob22a.spring_ai.controller;
 
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.session.advisor.SessionAdvisors;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 import org.springframework.http.MediaType;
@@ -19,17 +20,23 @@ public class ChatController {
             value = "/stream",
             produces = MediaType.TEXT_EVENT_STREAM_VALUE
     )
-    public Flux<String> stream(@RequestParam String message) {
+    public Flux<String> stream(@RequestParam String conversationId,
+                               @RequestParam String message) {
         return chatClient.prompt()
                 .user(message)
+                .advisors(SessionAdvisors.session(conversationId))
                 .stream()
                 .content();
     }
 
     @PostMapping
-    public String chat(@RequestBody String message) {
+    public String chat(
+            @RequestParam String conversationId,
+            @RequestParam String message) {
+
         return chatClient.prompt()
                 .user(message)
+                .advisors(SessionAdvisors.session(conversationId))
                 .call()
                 .content();
     }

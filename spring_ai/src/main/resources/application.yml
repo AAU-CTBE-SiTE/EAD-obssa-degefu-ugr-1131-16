@@ -12,12 +12,16 @@ spring:
       embedding:
         options:
           model: nomic-embed-text
+    session:
+      repository:
+        jdbc:
+          initialize-schema: always
 
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/
-    username: root
-    password: nicoNunezOb22@Werner
+    url: jdbc:postgresql://localhost:5432/AI
+    username: postgres
+    password: supersecurepassword
 
 server:
   port: 3000
