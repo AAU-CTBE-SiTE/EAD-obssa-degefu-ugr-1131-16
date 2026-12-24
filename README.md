@@ -1,62 +1,112 @@
 # Spring AI Lab
 
-A hands-on laboratory exploring the capabilities of **Spring AI** through a Spring Boot application integrated with locally hosted Large Language Models (LLMs) using Ollama.
+A hands-on laboratory exploring Spring AI through a Spring Boot application integrated with locally hosted language models using Ollama.
 
-The project progresses from basic conversational AI to more advanced capabilities, including structured outputs, streaming responses, conversation memory, vector similarity retrieval, and database-grounded question answering through Java tool calling.
-
-The primary goal is to understand how AI models can be integrated into traditional backend applications using reusable, maintainable Spring components.
+> **Note on the lab scope:** I initially understood the lab as an opportunity to independently experiment with Spring AI and implement its capabilities. As a result, I unintentionally went beyond the required scope, exploring features such as conversation memory, structured outputs, vector retrieval, and database-grounded question answering. All five mandatory tasks are implemented, and the additional features have been retained for learning purposes.
 
 ---
 
 ## Table of Contents
 
-- [Overview](#overview)
+- [Core Spring AI Concepts](#core-spring-ai-concepts)
 - [Implemented Features](#implemented-features)
 - [Technology Stack](#technology-stack)
 - [Architecture](#architecture)
 - [Project Structure](#project-structure)
 - [Getting Started](#getting-started)
-- [Feature Demonstrations](#feature-demonstrations)
+- [Postman Demonstrations](#postman-demonstrations)
 - [Database-Grounded AI Assistant](#database-grounded-ai-assistant)
-- [Vector Similarity Retrieval](#vector-similarity-retrieval)
+- [References](#references)
 
 ---
 
-## Overview
+## Core Spring AI Concepts
 
-Traditional backend applications retrieve information through predefined API endpoints and database queries. LLM-powered applications introduce an additional interaction layer, allowing users to communicate with systems using natural language.
+### ChatModel
 
-This project investigates how Spring AI bridges these two approaches.
+`ChatModel` is Spring AI's abstraction for interacting with conversational language models. It allows the application to communicate with a model without depending directly on provider-specific HTTP requests.
 
-The application demonstrates how to:
+### OllamaChatModel
 
-- Communicate with locally hosted language models.
-- Construct reusable and dynamic prompts.
-- Convert AI-generated responses into Java objects.
-- Stream generated responses incrementally.
-- Maintain conversation history across multiple requests.
-- Generate embeddings and perform similarity-based retrieval.
-- Allow an LLM to invoke Java methods.
-- Retrieve live database information to answer natural-language questions.
+`OllamaChatModel` is the Ollama-specific implementation of `ChatModel`. It communicates with the Ollama server to submit prompts and retrieve generated responses.
 
-The project uses a university course management scenario to demonstrate how an AI assistant can interact with structured application data.
+### ChatClient
+
+`ChatClient` provides a fluent, higher-level API for interacting with language models.
+
+```java
+String response = chatClient.prompt()
+        .system("You are a helpful university tutor.")
+        .user("Explain polymorphism in Java.")
+        .call()
+        .content();
+```
+
+It also supports prompt templates, streaming, structured outputs, conversation memory, and tool calling.
+
+### Spring Boot Auto-Configuration
+
+Spring Boot automatically configures compatible components based on the dependencies and application properties.
+
+With the Spring AI Ollama starter, Spring Boot can configure the Ollama model and provide the `ChatClient.Builder` for dependency injection.
+
+Example configuration:
+
+```yaml
+spring:
+  ai:
+    ollama:
+      base-url: http://localhost:11434
+      chat:
+        options:
+          model: qwen2.5:7b
+```
+
+### Constructor Injection
+
+Constructor injection allows Spring to provide the dependencies required by a class.
+
+For example, a service can receive a configured `ChatClient` through its constructor:
+
+```java
+@Service
+public class ChatService {
+
+    private final ChatClient chatClient;
+
+    public ChatService(ChatClient chatClient) {
+        this.chatClient = chatClient;
+    }
+
+    public String chat(String message) {
+        return chatClient.prompt()
+                .user(message)
+                .call()
+                .content();
+    }
+}
+```
+
+The project centralizes AI client configuration in `AIConfig.java`, allowing the configured client to be reused across application components.
 
 ---
 
 ## Implemented Features
 
-| Feature | Description |
-|---|---|
-| Basic Chat | Communicate with an LLM through a REST endpoint. |
-| Prompt Engineering | Use system prompts, user prompts, and dynamic templates. |
-| AI Configuration | Centralize reusable AI client configuration. |
-| Structured Outputs | Convert model responses into typed Java objects. |
-| Streaming | Deliver generated responses incrementally. |
-| Conversation Memory | Maintain context across requests using conversation identifiers. |
-| Embeddings | Convert text into numerical vector representations. |
-| Vector Retrieval | Store and retrieve information using vector similarity. |
-| Java Tool Calling | Allow the model to request execution of registered Java methods. |
-| Database-Grounded QA | Answer questions using information retrieved from PostgreSQL. |
+| Feature | Description | Scope |
+|---|---|---|
+| Ollama Integration | Run and communicate with locally hosted models. | Required |
+| AI Configuration | Configure and inject reusable AI clients. | Required |
+| Basic Chat | Expose AI-generated responses through REST. | Required |
+| Postman Testing | Test and demonstrate AI endpoints. | Required |
+| Prompt Engineering | Use system prompts and dynamic templates. | Additional |
+| Structured Outputs | Map model responses to Java DTOs. | Additional |
+| Streaming | Receive generated responses incrementally. | Additional |
+| Conversation Memory | Maintain context across conversation sessions. | Additional |
+| Embeddings | Generate numerical representations of text. | Additional |
+| Vector Retrieval | Retrieve information through vector similarity. | Additional |
+| Java Tool Calling | Allow the model to request registered Java operations. | Additional |
+| Database-Grounded QA | Answer questions using information retrieved from PostgreSQL. | Additional |
 
 ---
 
@@ -66,51 +116,35 @@ The project uses a university course management scenario to demonstrate how an A
 |---|---|
 | Java | Backend programming language |
 | Spring Boot | Application framework |
-| Spring AI | LLM integration and AI abstractions |
+| Spring AI | AI integration |
 | Spring Web | REST API development |
-| Spring Data JPA | Relational database access |
-| PostgreSQL | Persistent relational data storage |
-| pgvector | Vector storage and similarity retrieval |
-| Ollama | Local LLM hosting and inference |
+| Spring Data JPA | Database access |
+| Ollama | Local model hosting and inference |
+| PostgreSQL | Relational data storage |
+| pgvector | Vector storage and similarity search |
 | Maven | Dependency and build management |
 | Docker Compose | Local database infrastructure |
-| Postman | API testing and demonstration |
+| Postman | API testing |
 
 ---
 
 ## Architecture
 
-The application combines conventional backend architecture with AI-specific components.
-
 ```mermaid
 flowchart TD
-    Client[Postman / API Client] --> Controller[REST Controllers]
-    Controller --> ChatClient[Spring AI ChatClient]
-
-    ChatClient <--> Ollama[Ollama Chat Model]
+    Client[Postman] --> Controller[REST Controllers]
+    Controller --> ChatClient[ChatClient]
+    ChatClient --> Model[OllamaChatModel]
+    Model <--> Ollama[Ollama Server]
     ChatClient <--> Memory[Conversation Memory]
     ChatClient <--> Tools[Java Tools]
-
-    Tools --> Repository[Spring Data JPA Repository]
+    Tools --> Repository[JPA Repository]
     Repository --> DB[(PostgreSQL)]
-
-    Controller --> Embedding[Embedding Model]
-    Embedding <--> Ollama
     Controller --> VectorStore[Vector Store]
-    VectorStore --> Embedding
     VectorStore --> VectorDB[(PostgreSQL + pgvector)]
+    VectorStore --> Embedding[Embedding Model]
+    Embedding <--> Ollama
 ```
-
-### Main components
-
-- **Controllers:** Expose AI capabilities through REST endpoints.
-- **AI configuration:** Provides reusable AI client configuration.
-- **DTOs:** Define structured response formats.
-- **Conversation memory:** Maintains conversational context.
-- **Vector store:** Supports similarity-based information retrieval.
-- **Java tools:** Expose controlled application operations to the model.
-- **Repositories:** Retrieve structured information from PostgreSQL.
-- **Entities:** Represent persistent application data.
 
 ---
 
@@ -127,7 +161,6 @@ spring-ai-lab/
 │   ├── steam_endpoint.png
 │   ├── tutor_endpoint.png
 │   └── vectors_endpoint.png
-│
 ├── src/
 │   ├── main/
 │   │   ├── java/com/ob22a/spring_ai/
@@ -154,18 +187,14 @@ spring-ai-lab/
 │   └── test/
 │       └── java/com/ob22a/spring_ai/
 │           └── SpringAiApplicationTests.java
-│
 ├── .mvn/
 ├── compose.yml
 ├── init.sql
 ├── pom.xml
 ├── mvnw
 ├── mvnw.cmd
-├── HELP.md
 └── README.md
 ```
-
-Generated build directories and IDE-specific configuration are omitted.
 
 ---
 
@@ -173,14 +202,11 @@ Generated build directories and IDE-specific configuration are omitted.
 
 ### Prerequisites
 
-Install the following before running the application:
-
-- Java Development Kit (JDK)
-- Maven or the included Maven Wrapper
-- Docker and Docker Compose
-- Ollama
-- Git
-- Postman or another HTTP client
+- Java JDK compatible with the project.
+- Maven or the included Maven Wrapper.
+- [Ollama](https://ollama.com/download).
+- Docker and Docker Compose.
+- Postman.
 
 ### 1. Clone the repository
 
@@ -189,280 +215,168 @@ git clone <repository-url>
 cd <repository-directory>
 ```
 
-### 2. Install and configure Ollama
-
-Download Ollama from:
-
-https://ollama.com/download
+### 2. Install and test Ollama independently
 
 Verify the installation:
 
 ```bash
 ollama --version
-```
-
-Check the models currently installed:
-
-```bash
 ollama list
 ```
 
-Download the chat and embedding models specified in
-`src/main/resources/application.yml`.
+Download the models configured in `application.yml`.
 
-For example:
+Example:
 
 ```bash
 ollama pull qwen2.5:7b
 ollama pull nomic-embed-text
 ```
 
-These are example models. Ensure that the model names in
-`application.yml` match the models installed locally.
+Run the chat model independently of Spring Boot:
 
-The chat model should support tool calling if you intend to use
-the database assistant.
+```bash
+ollama run qwen2.5:7b
+```
 
-Ollama normally exposes its local API at:
+Enter a prompt directly in the terminal:
+
+```text
+Explain dependency injection in Spring Boot.
+```
+
+A successful generated response confirms that the model is functioning independently of Spring.
+
+Ollama's default API address is:
 
 ```text
 http://localhost:11434
 ```
 
-### 3. Start the database
+Use the actual model names configured in the project.
+
+### 3. Verify the Spring AI dependency
+
+The project uses the Spring AI Ollama starter:
+
+```xml
+<dependency>
+    <groupId>org.springframework.ai</groupId>
+    <artifactId>spring-ai-starter-model-ollama</artifactId>
+</dependency>
+```
+
+### 4. Start PostgreSQL
 
 From the project root:
 
 ```bash
 docker compose up -d
-```
-
-Verify the containers:
-
-```bash
 docker compose ps
 ```
 
-The project includes a Compose configuration and an SQL initialization
-file for the database environment.
+The database infrastructure is defined in `compose.yml`, with initialization SQL provided in `init.sql`.
 
-Review `compose.yml`, `init.sql`, and `application.yml` to ensure
-that the database connection settings are consistent.
+### 5. Configure the application
 
-### 4. Configure the application
+Review:
 
-Application configuration is located in:
+`src/main/resources/application.yml`
 
-```text
-src/main/resources/application.yml
-```
-
-Review the following settings:
+Ensure that the following settings match your local environment:
 
 - Ollama server URL.
-- Chat model name.
-- Embedding model name.
-- PostgreSQL connection URL.
-- Database credentials.
+- Chat and embedding model names.
+- PostgreSQL connection URL and credentials.
 - Vector store configuration.
 - Embedding dimensions.
 
-The embedding dimensions configured for the vector store must match
-the output dimensions of the selected embedding model.
+### 6. Run the application
 
-### 5. Run the application
-
-Using the Maven Wrapper on Windows:
+Windows:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-On Linux or macOS:
+Linux or macOS:
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Alternatively, open the project in IntelliJ IDEA and run
-`SpringAiApplication.java`.
+Alternatively, run `SpringAiApplication.java` from IntelliJ IDEA.
 
-### 6. Test the API
+### 7. Test with Postman
 
-Open Postman and send requests to the endpoints defined in the
-controller classes.
+Send requests to the endpoints defined in the controller classes.
 
-The default Spring Boot port is `8080`, unless overridden in
-`application.yml`.
+The application normally runs on port `8080`, unless configured otherwise.
 
 ---
 
-## Feature Demonstrations
+## Postman Demonstrations
 
-The following screenshots demonstrate the implemented features
-through Postman.
+The following screenshots demonstrate the implemented endpoints and their responses.
 
-### 1. Basic AI Chat
+### 1. Basic AI Chat — Required
 
-The application communicates with an LLM through Spring AI's
-`ChatClient`.
+Communicates with the locally hosted model through a REST endpoint using `ChatClient`.
 
-A user submits a message, and the model generates a natural-language
-response.
+![Basic AI Chat Postman Test](screenshots/chat_endpoint.png)
 
-This establishes the foundation for the remaining AI features.
+### 2. Prompt Engineering
 
-![Basic chat endpoint](screenshots/chat_endpoint.png)
+Demonstrates a tutoring assistant using system prompts and dynamic prompt templates.
 
-### 2. System Prompts and Dynamic Prompt Templates
-
-System prompts define the assistant's behavior, while dynamic
-templates allow request-specific information to be inserted into
-reusable prompts.
-
-For example, a tutoring assistant can be instructed to explain a
-topic according to a particular difficulty level.
-
-This approach separates prompt structure from dynamic user input.
-
-![Tutor endpoint](screenshots/tutor_endpoint.png)
+![Tutor Endpoint Postman Test](screenshots/tutor_endpoint.png)
 
 ### 3. Structured Outputs
 
-Instead of returning only unstructured text, Spring AI can map
-generated responses into Java types.
+Generates a quiz and maps the model's response into a Java DTO.
 
-The project demonstrates this capability through quiz generation,
-using the `Quiz` DTO and its nested question structure.
-
-A structured response is easier for other backend components and
-frontend applications to consume.
-
-Illustrative response:
-
-```json
-{
-  "topic": "Java",
-  "questions": [
-    {
-      "question": "What is an interface in Java?",
-      "options": [
-        "A database",
-        "A contract for behavior",
-        "A loop",
-        "A primitive type"
-      ],
-      "correctAnswer": "A contract for behavior"
-    }
-  ]
-}
-```
-
-![Quiz endpoint](screenshots/quiz_endpoint.png)
+![Quiz Endpoint Postman Test](screenshots/quiz_endpoint.png)
 
 ### 4. Streaming Responses
 
-Traditional synchronous generation returns the response after
-generation has completed.
+Receives generated content incrementally rather than waiting for the entire response.
 
-Streaming allows the application to receive generated content
-incrementally, reducing the time before the user sees the first
-part of the response.
-
-This is particularly useful for conversational interfaces and
-long-form generated content.
-
-![Streaming endpoint](screenshots/steam_endpoint.png)
+![Streaming Endpoint Postman Test](screenshots/steam_endpoint.png)
 
 ### 5. Conversation Memory
 
-A standard model request does not automatically retain the context
-of previous independent requests.
+Demonstrates how conversation identifiers allow the assistant to maintain context across successive requests.
 
-Conversation memory allows the application to maintain a history
-of messages and provide relevant conversational context to the
-model.
+**Initial request:**
 
-Conversation identifiers distinguish separate sessions.
+![Conversation Memory Initial Request](screenshots/session_memory_chat_endpoint.png)
 
-For example:
+**Follow-up request:**
 
-```text
-User: My favorite programming language is Java.
-
-Assistant: Java is a popular language for backend development.
-
-User: What is my favorite programming language?
-
-Assistant: Your favorite programming language is Java.
-```
-
-The following screenshots demonstrate successive requests
-within a conversation.
-
-![Conversation memory first request](screenshots/session_memory_chat_endpoint.png)
-
-![Conversation memory follow-up request](screenshots/session_memory_chat_endpoint_2.png)
+![Conversation Memory Follow-up Request](screenshots/session_memory_chat_endpoint_2.png)
 
 ### 6. Embeddings and Vector Similarity
 
-Embeddings represent text as numerical vectors.
+Demonstrates text embedding, vector storage, and similarity-based retrieval.
 
-These vectors can be stored and compared to retrieve information
-based on similarity rather than exact keyword matching.
-
-For example:
-
-```text
-Stored text:
-"Java supports object-oriented programming."
-
-Search query:
-"How does Java organize programs around objects?"
-```
-
-Although the wording differs, the two texts may be semantically
-related.
-
-The project demonstrates vector-based storage and retrieval as
-an independent AI capability.
-
-![Vector similarity endpoint](screenshots/vectors_endpoint.png)
+![Vector Endpoint Postman Test](screenshots/vectors_endpoint.png)
 
 ### 7. Database-Grounded AI Assistant
 
-The assistant can answer questions using current information
-retrieved from a relational database.
+Demonstrates natural-language question answering using information retrieved from PostgreSQL through Java tools.
 
-Instead of relying exclusively on the model's training data,
-Spring AI exposes Java methods that retrieve application data.
-
-The model can request an appropriate tool, receive its result,
-and use that result to formulate a natural-language answer.
-
-![Database assistant endpoint](screenshots/db-assistance_endpoint.png)
+![Database Assistant Postman Test](screenshots/db-assistance_endpoint.png)
 
 ---
 
 ## Database-Grounded AI Assistant
 
-The database assistant is the final integration exercise of
-the laboratory.
-
-It combines:
-
-- Spring AI tool calling.
-- Java methods annotated with `@Tool`.
-- Spring Data JPA repositories.
-- PostgreSQL.
-- Natural-language question answering.
+The assistant uses a university course management scenario to demonstrate how an LLM can retrieve current application data through registered Java tools.
 
 ### Example questions
 
 - How many seats are available in Java?
-- What courses are currently available?
-- Which course has the fewest available seats?
-- How many students are enrolled across all courses?
+- Which courses have available seats?
 - What is the capacity of the Distributed Systems course?
 
 ### Execution flow
@@ -470,135 +384,64 @@ It combines:
 ```mermaid
 sequenceDiagram
     participant User
-    participant API as Spring Boot API
-    participant AI as LLM
+    participant API as Spring Boot
+    participant AI as Ollama Model
     participant Tool as Java Tool
     participant DB as PostgreSQL
 
     User->>API: How many seats are available in Java?
-    API->>AI: Question + available tool definitions
-    AI-->>API: Request getCourseDetails("Java")
-    API->>Tool: Invoke Java method
+    API->>AI: Question and tool definitions
+    AI-->>API: Request course lookup
+    API->>Tool: Invoke registered method
     Tool->>DB: Retrieve course information
     DB-->>Tool: Course record
     Tool-->>API: Course details
     API->>AI: Tool result
-    AI-->>API: Java has 15 available seats.
-    API-->>User: Natural-language response
+    AI-->>API: Generated answer
+    API-->>User: Java has 15 available seats.
 ```
 
-### Example tool concept
+The implementation uses:
 
-A Java method can be exposed to the model using the
-`@Tool` annotation.
+- `@Tool`-annotated Java methods.
+- Spring Data JPA repositories.
+- PostgreSQL.
+- Spring AI tool calling.
 
-```java
-@Tool(description = """
-        Retrieve course information by course name.
-        Includes capacity and available seats.
-        """)
-public String getCourseDetails(String name) {
-    return repository.findByNameIgnoreCase(name)
-            .map(course -> """
-                    Course: %s
-                    Capacity: %d
-                    Available seats: %d
-                    """.formatted(
-                    course.getName(),
-                    course.getCapacity(),
-                    course.getAvailableSeats()))
-            .orElse("Course not found.");
-}
-```
-
-The model receives a description of the tool and its parameters.
-
-When the model requests the operation, Spring AI handles the
-tool invocation and provides the result back to the model.
-
-### Why use tools instead of generating SQL directly?
-
-Java tools provide a controlled interface between the model
-and the application's database.
-
-Benefits include:
-
-- Explicitly defined operations.
-- Reusable business logic.
-- Controlled database access.
-- Parameter validation.
-- Separation of AI and persistence logic.
-- Reduced dependence on model-generated SQL.
-- Access to current application data.
-
-The model does not need direct database credentials or
-unrestricted SQL execution privileges.
-
-### Example interaction
-
-```text
-User:
-How many seats are available in Java?
-
-Tool invocation:
-getCourseDetails("Java")
-
-Database result:
-Capacity: 50
-Enrolled students: 35
-Available seats: 15
-
-Assistant:
-The Java course currently has 15 available seats.
-```
-
-The numerical values above are illustrative.
-
-### Structured data grounding
-
-This implementation demonstrates retrieval-augmented
-question answering over structured application data.
-
-Unlike conventional document-based RAG, it retrieves
-information through Java tools and relational database queries
-rather than embedding and retrieving document chunks.
-
-This makes the approach particularly suitable for live
-business information such as:
-
-- Course enrollment.
-- Product inventory.
-- Order status.
-- Restaurant availability.
-- Sales totals.
-- Delivery tracking.
+This approach grounds responses in structured application data without requiring the model to generate and execute unrestricted SQL.
 
 ---
 
 ## Vector Similarity Retrieval
 
-The project also explores vector-based retrieval independently
-of the database assistant.
+The project independently explores semantic retrieval using embeddings and pgvector.
 
-The general process is:
+The process consists of:
 
-1. Receive text.
-2. Generate an embedding using an embedding model.
-3. Store the vector and associated information.
-4. Generate an embedding for a search query.
-5. Compare the query vector with stored vectors.
-6. Return similar results.
+1. Generating embeddings from text.
+2. Storing vectors and associated information.
+3. Generating an embedding for a search query.
+4. Retrieving similar stored vectors.
 
-### Vector retrieval vs. database tool calling
+The vector retrieval feature and database assistant are separate implementations. They demonstrate two different retrieval approaches that could later be combined into a hybrid assistant.
 
-| Property | Vector Retrieval | Database Tool Calling |
-|---|---|---|
-| Retrieval mechanism | Semantic similarity | Java methods and database queries |
-| Embeddings | Required | Not required |
-| Typical data | Text and unstructured content | Structured application records |
-| Best suited for | Semantic search | Live business information |
-| Aggregations | Not its primary purpose | Supported through Java or SQL |
-| Data freshness | Depends on index updates | Retrieved from the database |
+| Vector Retrieval | Database Tool Calling |
+|---|---|
+| Semantic similarity | Structured database queries |
+| Requires embeddings | Does not require embeddings |
+| Suitable for unstructured text | Suitable for live business data |
+| Uses a vector store | Uses Java methods and repositories |
 
-These capabilities can eventually be combined into a
-hybrid AI assistant.
+---
+
+## References
+
+- [Spring AI Documentation](https://docs.spring.io/spring-ai/reference/)
+- [Spring AI Chat Model](https://docs.spring.io/spring-ai/reference/api/chatmodel.html)
+- [Spring AI ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
+- [Spring AI Ollama](https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html)
+- [Spring AI Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+- [Spring Boot Auto-Configuration](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html)
+- [Ollama Documentation](https://docs.ollama.com/)
+- [pgvector](https://github.com/pgvector/pgvector)
